@@ -415,4 +415,4 @@ Base schema.
 
 ## Schema 53
 
-- Added the `serialPort` property to the driver state. It contains the serial port path or URL the driver was created with, e.g. `/dev/serial/by-id/usb-...` or `tcp://192.168.1.2:3333`. Secrets like the encryption key of `esphome://` URLs are removed. The property is missing if the driver uses a custom serial port implementation.
+- Added the `serialPort` property to the driver state
