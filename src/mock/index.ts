@@ -16,6 +16,8 @@ class MockDriver extends EventEmitter {
 
   public configVersion = "0.0.0-mock";
 
+  public serialPort = "/dev/serial/by-id/usb-mock";
+
   public statisticsEnabled = true;
 
   private logConfig: Partial<LogConfig> = {

@@ -68,7 +68,14 @@ export interface DriverStateSchema47 extends DriverStateSchema0 {
   configVersion: string;
 }
 
-export type DriverState = DriverStateSchema0 | DriverStateSchema47;
+export interface DriverStateSchema53 extends DriverStateSchema47 {
+  serialPort?: string;
+}
+
+export type DriverState =
+  | DriverStateSchema0
+  | DriverStateSchema47
+  | DriverStateSchema53;
 
 export interface ControllerStateSchema0 {
   libraryVersion?: string;
@@ -961,7 +968,14 @@ export const dumpDriver = (
   driver47.ready = driver.ready;
   driver47.allNodesReady = driver.allNodesReady;
   driver47.configVersion = driver.configVersion;
-  return driver47;
+
+  if (schemaVersion < 53) {
+    return driver47;
+  }
+
+  const driver53 = driver47 as DriverStateSchema53;
+  driver53.serialPort = driver.serialPort;
+  return driver53;
 };
 
 export const dumpController = (

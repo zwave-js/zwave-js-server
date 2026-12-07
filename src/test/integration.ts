@@ -135,6 +135,7 @@ const runTest = async () => {
             ready: true,
             allNodesReady: true,
             configVersion: "0.0.0-mock",
+            serialPort: "/dev/serial/by-id/usb-mock",
           },
           controller: { homeId: 1 },
           nodes: [],
