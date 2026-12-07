@@ -412,3 +412,7 @@ Base schema.
 ## Schema 52
 
 - No API changes. This schema serves as a marker that `zwave-js` transfers firmware updates to one node at a time.
+
+## Schema 53
+
+- Added the `serialPort` property to the driver state
