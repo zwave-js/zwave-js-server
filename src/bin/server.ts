@@ -31,6 +31,7 @@ interface Args {
   host?: string;
   "disable-dns-sd": boolean;
   reconnect: boolean;
+  "enable-mcp": boolean;
 }
 
 const getDriverParams = ():
@@ -49,6 +50,7 @@ const getDriverParams = ():
     "host",
     "disable-dns-sd",
     "reconnect",
+    "enable-mcp",
   ]);
 
   if (args.port) {
@@ -270,6 +272,7 @@ const logger: Logger = {
         port: params!.args.port,
         host: params!.args.host,
         enableDNSServiceDiscovery: !params!.args["disable-dns-sd"],
+        enableMcp: params!.args["enable-mcp"],
         logger,
       });
       await server.start(true);

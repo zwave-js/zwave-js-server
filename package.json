@@ -45,14 +45,18 @@
   "license": "Apache-2.0",
   "dependencies": {
     "@homebridge/ciao": "^1.4.0",
+    "@modelcontextprotocol/node": "^2.1.2",
+    "@modelcontextprotocol/server": "^2.5.0",
     "minimist": "^1.2.8",
-    "ws": "^8.18.0"
+    "ws": "^8.18.0",
+    "zod": "^4.6.7"
   },
   "peerDependencies": {
     "zwave-js": "^15.34.0"
   },
   "devDependencies": {
     "@alcalzone/esm2cjs": "^1.4.2",
+    "@modelcontextprotocol/client": "^2.5.0",
     "@tsconfig/node20": "^20.1.11",
     "@types/minimist": "^1.2.5",
     "@types/node": "^20.19.35",
