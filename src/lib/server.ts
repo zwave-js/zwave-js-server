@@ -54,6 +54,7 @@ import { ConfigManagerMessageHandler } from "./config_manager/message_handler.js
 import { ZnifferMessageHandler } from "./zniffer/message_handler.js";
 import { stringifyReplacer } from "../util/stringify.js";
 import type { McpRequestHandler } from "./mcp/server.js";
+import type { Logger } from "./logger.js";
 
 function getVersionData(driver: Driver): {
   homeId: number | undefined;
@@ -540,12 +541,7 @@ interface ZwavejsServerOptions {
   enableMcp?: boolean;
 }
 
-export interface Logger {
-  error(message: string | Error, error?: Error): void;
-  warn(message: string): void;
-  info(message: string): void;
-  debug(message: string): void;
-}
+export type { Logger } from "./logger.js";
 
 /**
  * This class allows the hard reset driver command to be passed to the
@@ -638,8 +634,8 @@ export class ZwavejsServer extends EventEmitter {
     await once(this.server, "listening");
     this.emit("listening");
     this.logger.info(`ZwaveJS server listening on ${localEndpointString}`);
-    if (this.mcpHandler) {
-      this.logger.info(`MCP server enabled on path ${this.mcpHandler.path}`);
+    if (mcp) {
+      this.logger.info(`MCP server enabled on path ${mcp.mcpPath}`);
     }
     if (this.options.enableDNSServiceDiscovery) {
       this.responder = getResponder();

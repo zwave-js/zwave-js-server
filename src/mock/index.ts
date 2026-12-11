@@ -1,9 +1,10 @@
-import type { Driver, ZWaveOptions } from "zwave-js";
+import { ControllerStatus, type Driver, type ZWaveOptions } from "zwave-js";
 import { EventEmitter } from "events";
 import { LogConfig } from "@zwave-js/core";
 
 class MockController extends EventEmitter {
   homeId = 1;
+  status = ControllerStatus.Ready;
   nodes = new Map();
 }
 

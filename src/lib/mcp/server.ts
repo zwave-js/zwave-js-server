@@ -5,7 +5,7 @@ import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { toNodeHandler } from "@modelcontextprotocol/node";
 import * as z from "zod/v4";
 import { applicationName, version } from "../const.js";
-import type { Logger } from "../server.js";
+import type { Logger } from "../logger.js";
 import { formatNetwork, formatNode } from "./network_status.js";
 
 export const mcpPath = "/mcp";
@@ -17,7 +17,8 @@ const TOOL_DESCRIPTION =
   "the dead nodes and nodes with an incomplete interview. With a node_id, " +
   "return the status of that node: whether it is alive, dead, asleep or " +
   "awake, its interview, when it was last seen, and its signal and route " +
-  "statistics. A node with an incomplete interview may need to be " +
+  "statistics. RSSI values are in dBm and the round-trip time (rtt) is in " +
+  "ms. A node with an incomplete interview may need to be " +
   "re-interviewed. A dead node with a complete interview does not need a " +
   "re-interview, even when it is not ready because it has not been heard " +
   "from since the driver started. This tool only reads what the driver " +
@@ -75,7 +76,7 @@ export const createMcpServer = (driver: Driver): McpServer => {
 export type McpRequestHandler = ((
   req: IncomingMessage,
   res: ServerResponse,
-) => void) & { path: string; close: () => Promise<void> };
+) => void) & { close: () => Promise<void> };
 
 /**
  * Creates a stateless Streamable HTTP request handler for the MCP server.
@@ -86,7 +87,7 @@ export const createMcpRequestHandler = (
   logger: Logger,
 ): McpRequestHandler => {
   const handler = createMcpHandler(() => createMcpServer(driver), {
-    onerror: (error) => logger.debug(`MCP error: ${error.message}`),
+    onerror: (error) => logger.warn(`MCP error: ${error.message}`),
     logger: {
       debug: (...args) => logger.debug(`MCP: ${format(...args)}`),
       warn: (...args) => logger.warn(`MCP: ${format(...args)}`),
@@ -96,12 +97,13 @@ export const createMcpRequestHandler = (
     onerror: (error) => logger.error("MCP request failed", error),
   });
   const requestHandler = (req: IncomingMessage, res: ServerResponse) => {
-    nodeHandler(req, res).catch((error) =>
-      logger.error("MCP request failed", error),
-    );
+    // toNodeHandler answers and reports its own errors. This only catches a
+    // failure while writing the response, so make sure the response ends.
+    nodeHandler(req, res).catch((error) => {
+      logger.error("Writing the MCP response failed", error);
+      if (!res.headersSent) res.writeHead(500);
+      res.end();
+    });
   };
-  return Object.assign(requestHandler, {
-    path: mcpPath,
-    close: () => handler.close(),
-  });
+  return Object.assign(requestHandler, { close: () => handler.close() });
 };

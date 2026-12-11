@@ -109,7 +109,7 @@ const runTest = async () => {
     assert.deepEqual(await nextMessage(), {
       driverVersion: libVersion,
       homeId: 1,
-      serverVersion: require("../../package.json").version,
+      serverVersion,
       minSchemaVersion: minSchemaVersion,
       maxSchemaVersion: maxSchemaVersion,
       type: "version",
@@ -151,7 +151,7 @@ const runTest = async () => {
             configVersion: "0.0.0-mock",
             serialPort: "/dev/serial/by-id/usb-mock",
           },
-          controller: { homeId: 1 },
+          controller: { homeId: 1, status: ControllerStatus.Ready },
           nodes: [],
         },
       },
@@ -256,7 +256,7 @@ const runTest = async () => {
       mockDriver.ready = true;
     }
 
-    // Without enableMcp, plain HTTP requests are not handled, as before.
+    // Without enableMcp, plain HTTP requests are not handled.
     const httpServer = (server as unknown as { server: import("http").Server })
       .server;
     assert.equal(httpServer.listenerCount("request"), 0);
@@ -300,10 +300,12 @@ const parseToolResult = (result: unknown) => {
   return JSON.parse(content[0].text);
 };
 
-const connectMcpClient = async (modern: boolean) => {
+const connectMcpClient = async (
+  options?: ConstructorParameters<typeof McpClient>[1],
+) => {
   const client = new McpClient(
     { name: "integration-test", version: "1.0.0" },
-    modern ? { versionNegotiation: { mode: "auto" } } : undefined,
+    options,
   );
   await client.connect(
     new StreamableHTTPClientTransport(
@@ -315,11 +317,7 @@ const connectMcpClient = async (modern: boolean) => {
 
 const runMcpTest = async () => {
   const driver = createMockDriver();
-  const mockController = driver.controller as unknown as {
-    status: ControllerStatus;
-    nodes: Map<number, unknown>;
-  };
-  mockController.status = ControllerStatus.Ready;
+  const mockNodes = driver.controller.nodes as unknown as Map<number, unknown>;
   for (const node of [
     mockNode(1, { isControllerNode: true }),
     mockNode(2, {
@@ -355,7 +353,7 @@ const runMcpTest = async () => {
       interviewStage: InterviewStage.NodeInfo,
     }),
   ]) {
-    mockController.nodes.set(node.id, node);
+    mockNodes.set(node.id, node);
   }
 
   const server = new ZwavejsServer(driver, { port: MCP_PORT, enableMcp: true });
@@ -379,7 +377,8 @@ const runMcpTest = async () => {
     // The server is stateless, so there is no stream to open with GET.
     assert.equal((await fetch(`http://localhost:${MCP_PORT}/mcp`)).status, 405);
 
-    const client = await connectMcpClient(false);
+    // A client of a 2025 protocol revision, which opens with initialize.
+    const client = await connectMcpClient();
     clients.push(client);
     assert.deepEqual(client.getServerVersion()?.name, "zwave-js-server");
 
@@ -400,7 +399,8 @@ const runMcpTest = async () => {
         await client.callTool({ name: "get_network_status", arguments: {} }),
       ),
       {
-        home_id: 1,
+        driver_ready: true,
+        home_id: "0x00000001",
         driver_version: libVersion,
         server_version: serverVersion,
         controller_status: "ready",
@@ -410,7 +410,7 @@ const runMcpTest = async () => {
         incomplete_interview_count: 1,
         dead_nodes: [{ node_id: 4, name: "Garage door", status: "dead" }],
         incomplete_interview_nodes: [
-          { node_id: 5, status: "unknown", interview_stage: "NodeInfo" },
+          { node_id: 5, status: "unknown", interview_stage: "node_info" },
         ],
       },
     );
@@ -443,6 +443,7 @@ const runMcpTest = async () => {
             repeaters: [{ node_id: 3, name: "Hallway sensor" }, { node_id: 9 }],
           },
           next_to_last_working_route: {
+            rssi_error: "no_signal_detected",
             protocol_data_rate: "zwave_40k",
             repeaters: [],
           },
@@ -461,7 +462,7 @@ const runMcpTest = async () => {
         node_id: 5,
         status: "unknown",
         interview_complete: false,
-        interview_stage: "NodeInfo",
+        interview_stage: "node_info",
         ready: false,
         is_controller_node: false,
         statistics: {
@@ -532,7 +533,9 @@ const runMcpTest = async () => {
     }
 
     // Clients of the current protocol revision are served too.
-    const modernClient = await connectMcpClient(true);
+    const modernClient = await connectMcpClient({
+      versionNegotiation: { mode: "auto" },
+    });
     clients.push(modernClient);
     assert.deepEqual(
       (await modernClient.listTools()).tools.map((tool) => tool.name),

@@ -5,6 +5,7 @@ import {
   NodeStatus,
   ProtocolDataRate,
   RouteStatistics,
+  RssiError,
   ZWaveNode,
   isRssiError,
   libVersion,
@@ -13,17 +14,32 @@ import { version } from "../const.js";
 
 type JsonObject = Record<string, unknown>;
 
+/** Returns the name of an enum member in snake case, e.g. `protocol_info`. */
 const enumName = (enumObject: Record<number, string>, value: number) =>
-  (enumObject[value] ?? String(value)).toLowerCase();
+  (enumObject[value] ?? String(value))
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .toLowerCase();
 
 const isInterviewComplete = (node: ZWaveNode) =>
   node.interviewStage === InterviewStage.Complete;
 
 const interviewStageName = (node: ZWaveNode) =>
-  InterviewStage[node.interviewStage] ?? String(node.interviewStage);
+  enumName(InterviewStage, node.interviewStage);
 
-const rssiValue = (rssi: number | undefined) =>
-  rssi === undefined || isRssiError(rssi) ? undefined : rssi;
+/** Sets `rssi`, or `rssi_error` when the RSSI is an error value. */
+const addRssi = (result: JsonObject, rssi: number | undefined) => {
+  if (rssi === undefined) return;
+  if (isRssiError(rssi)) {
+    result.rssi_error = enumName(RssiError, rssi);
+  } else {
+    result.rssi = rssi;
+  }
+};
+
+const formatHomeId = (homeId: number | undefined) =>
+  homeId === undefined
+    ? undefined
+    : `0x${homeId.toString(16).padStart(8, "0")}`;
 
 /** Returns the node ID, and the name and location when they are set. */
 const formatNodeRef = (node: ZWaveNode): JsonObject => {
@@ -39,8 +55,7 @@ const formatRoute = (
 ): JsonObject | undefined => {
   if (route === undefined) return undefined;
   const result: JsonObject = {};
-  const rssi = rssiValue(route.rssi);
-  if (rssi !== undefined) result.rssi = rssi;
+  addRssi(result, route.rssi);
   if (route.protocolDataRate !== undefined) {
     result.protocol_data_rate = enumName(
       ProtocolDataRate,
@@ -58,8 +73,7 @@ const formatRoute = (
 const formatStatistics = (driver: Driver, node: ZWaveNode): JsonObject => {
   const statistics = node.statistics;
   const result: JsonObject = {};
-  const rssi = rssiValue(statistics.rssi);
-  if (rssi !== undefined) result.rssi = rssi;
+  addRssi(result, statistics.rssi);
   if (statistics.rtt !== undefined) result.rtt = statistics.rtt;
   result.commands_dropped_tx = statistics.commandsDroppedTX;
   result.commands_dropped_rx = statistics.commandsDroppedRX;
@@ -113,7 +127,8 @@ export const formatNetwork = (driver: Driver): JsonObject => {
       interview_stage: interviewStageName(node),
     }));
   return {
-    home_id: driver.controller.homeId,
+    driver_ready: true,
+    home_id: formatHomeId(driver.controller.homeId),
     driver_version: libVersion,
     server_version: version,
     controller_status: enumName(ControllerStatus, driver.controller.status),
