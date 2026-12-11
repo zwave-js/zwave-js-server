@@ -551,9 +551,25 @@ const runMcpTest = async () => {
   }
 };
 
+const runDestroyDuringStartTest = async () => {
+  // A server destroyed while the MCP SDK is loading does not start listening.
+  const server = new ZwavejsServer(createMockDriver(), {
+    port: MCP_PORT,
+    enableMcp: true,
+  });
+  const started = server.start();
+  await server.destroy();
+  await started;
+  const httpServer = (server as unknown as { server?: import("http").Server })
+    .server;
+  assert.equal(httpServer, undefined);
+  console.log("MCP destroy during start test passed :)");
+};
+
 const runAllTests = async () => {
   await runTest();
   await runMcpTest();
+  await runDestroyDuringStartTest();
 };
 
 runAllTests();

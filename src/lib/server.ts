@@ -568,6 +568,7 @@ export class ZwavejsServer extends EventEmitter {
   private server?: HttpServer;
   private wsServer?: WebSocketServer;
   private mcpHandler?: McpRequestHandler;
+  private destroyed = false;
   private sockets?: ClientsController;
   private logger: Logger;
   private defaultPort: number = 3000;
@@ -589,11 +590,14 @@ export class ZwavejsServer extends EventEmitter {
       throw new Error("Cannot start server when driver not ready");
     }
 
+    this.destroyed = false;
     this.driver.updateUserAgent({ [applicationName]: version });
     // Load the MCP SDK only when the MCP server is enabled.
     const mcp = this.options.enableMcp
       ? await import("./mcp/server.js")
       : undefined;
+    // Don't start a server that was destroyed while the SDK was loading.
+    if (this.destroyed) return;
     this.server = createServer();
     if (mcp) {
       const { createMcpRequestHandler, mcpPath } = mcp;
@@ -669,6 +673,7 @@ export class ZwavejsServer extends EventEmitter {
   }
 
   async destroy() {
+    this.destroyed = true;
     this.logger.debug(`Closing server...`);
     if (this.sockets) {
       this.sockets.disconnect();
