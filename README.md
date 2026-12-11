@@ -26,6 +26,14 @@ DNS-SD is enabled in the server by default. If you would like to disable it, add
 
 If you want to enable automatic reconnection, add `--reconnect`.
 
+### MCP server
+
+Add `--enable-mcp` to also serve a read-only [MCP](https://modelcontextprotocol.io) server on the same port, at `http://<host>:<port>/mcp` (Streamable HTTP, stateless). When it is used as a library, pass `enableMcp: true` in the `ZwavejsServer` options. It is off by default.
+
+It has one tool, `get_network_status`. Without arguments it returns an overview of the network: the controller status, node counts, and the dead nodes and nodes with an incomplete interview. With a `node_id` it returns the status, interview stage, last seen time and signal and route statistics of that node. The tool only reads what the driver already knows and sends nothing to the network.
+
+> NOTE: The MCP server has no authentication, like the websocket API. Only enable it on a network you trust.
+
 ### Start client
 
 Requires server to be running.

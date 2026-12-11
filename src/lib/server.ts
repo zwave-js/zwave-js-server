@@ -53,6 +53,8 @@ import { MessageHandler } from "./message_handler.js";
 import { ConfigManagerMessageHandler } from "./config_manager/message_handler.js";
 import { ZnifferMessageHandler } from "./zniffer/message_handler.js";
 import { stringifyReplacer } from "../util/stringify.js";
+import type { McpRequestHandler } from "./mcp/server.js";
+import type { Logger } from "./logger.js";
 
 function getVersionData(driver: Driver): {
   homeId: number | undefined;
@@ -535,14 +537,11 @@ interface ZwavejsServerOptions {
   host?: string;
   logger?: Logger;
   enableDNSServiceDiscovery?: boolean;
+  /** Serve a read-only MCP server over Streamable HTTP on the `/mcp` path */
+  enableMcp?: boolean;
 }
 
-export interface Logger {
-  error(message: string | Error, error?: Error): void;
-  warn(message: string): void;
-  info(message: string): void;
-  debug(message: string): void;
-}
+export type { Logger } from "./logger.js";
 
 /**
  * This class allows the hard reset driver command to be passed to the
@@ -564,6 +563,8 @@ export class ZwavejsServerRemoteController {
 export class ZwavejsServer extends EventEmitter {
   private server?: HttpServer;
   private wsServer?: WebSocketServer;
+  private mcpHandler?: McpRequestHandler;
+  private destroyed = false;
   private sockets?: ClientsController;
   private logger: Logger;
   private defaultPort: number = 3000;
@@ -585,8 +586,27 @@ export class ZwavejsServer extends EventEmitter {
       throw new Error("Cannot start server when driver not ready");
     }
 
+    this.destroyed = false;
     this.driver.updateUserAgent({ [applicationName]: version });
+    // Load the MCP SDK only when the MCP server is enabled.
+    const mcp = this.options.enableMcp
+      ? await import("./mcp/server.js")
+      : undefined;
+    // Don't start a server that was destroyed while the SDK was loading.
+    if (this.destroyed) return;
     this.server = createServer();
+    if (mcp) {
+      const { createMcpRequestHandler, mcpPath } = mcp;
+      const mcpHandler = createMcpRequestHandler(this.driver, this.logger);
+      this.mcpHandler = mcpHandler;
+      this.server.on("request", (req, res) => {
+        if (req.url?.split("?")[0] === mcpPath) {
+          mcpHandler(req, res);
+        } else {
+          res.writeHead(404).end();
+        }
+      });
+    }
     this.wsServer = new WebSocketServer({
       server: this.server,
       perMessageDeflate: true,
@@ -614,6 +634,9 @@ export class ZwavejsServer extends EventEmitter {
     await once(this.server, "listening");
     this.emit("listening");
     this.logger.info(`ZwaveJS server listening on ${localEndpointString}`);
+    if (mcp) {
+      this.logger.info(`MCP server enabled on path ${mcp.mcpPath}`);
+    }
     if (this.options.enableDNSServiceDiscovery) {
       this.responder = getResponder();
       this.service = this.responder.createService({
@@ -646,6 +669,7 @@ export class ZwavejsServer extends EventEmitter {
   }
 
   async destroy() {
+    this.destroyed = true;
     this.logger.debug(`Closing server...`);
     if (this.sockets) {
       this.sockets.disconnect();
@@ -659,8 +683,14 @@ export class ZwavejsServer extends EventEmitter {
       delete this.wsServer;
     }
     if (this.server) {
+      const closed = once(this.server, "close");
       this.server.close();
-      await once(this.server, "close");
+      // Close the MCP handler after the server stopped accepting requests.
+      if (this.mcpHandler) {
+        await this.mcpHandler.close();
+        delete this.mcpHandler;
+      }
+      await closed;
       this.server.removeAllListeners();
       delete this.server;
     }

@@ -1,18 +1,32 @@
 import * as assert from "assert";
 import dns from "node:dns";
+import { EventEmitter } from "node:events";
 import ws from "ws";
 import type { LogConfig } from "@zwave-js/core";
 import Transport from "winston-transport";
-import { libVersion } from "zwave-js";
+import {
+  ControllerStatus,
+  InterviewStage,
+  NodeStatus,
+  ProtocolDataRate,
+  RssiError,
+  libVersion,
+} from "zwave-js";
+import {
+  Client as McpClient,
+  StreamableHTTPClientTransport,
+} from "@modelcontextprotocol/client";
 import { ZwavejsServer } from "../lib/server.js";
 import { createMockDriver } from "../mock/index.js";
 import { minSchemaVersion, maxSchemaVersion } from "../lib/const.js";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
+const serverVersion: string = require("../../package.json").version;
 
 dns.setDefaultResultOrder("ipv4first");
 
 const PORT = 45001;
+const MCP_PORT = 45002;
 type LogTransport = LogConfig["transports"][number];
 
 const createNextMessage = (socket: ws) => {
@@ -95,7 +109,7 @@ const runTest = async () => {
     assert.deepEqual(await nextMessage(), {
       driverVersion: libVersion,
       homeId: 1,
-      serverVersion: require("../../package.json").version,
+      serverVersion,
       minSchemaVersion: minSchemaVersion,
       maxSchemaVersion: maxSchemaVersion,
       type: "version",
@@ -137,7 +151,7 @@ const runTest = async () => {
             configVersion: "0.0.0-mock",
             serialPort: "/dev/serial/by-id/usb-mock",
           },
-          controller: { homeId: 1 },
+          controller: { homeId: 1, status: ControllerStatus.Ready },
           nodes: [],
         },
       },
@@ -242,6 +256,11 @@ const runTest = async () => {
       mockDriver.ready = true;
     }
 
+    // Without enableMcp, plain HTTP requests are not handled.
+    const httpServer = (server as unknown as { server: import("http").Server })
+      .server;
+    assert.equal(httpServer.listenerCount("request"), 0);
+
     console.log("Integration tests passed :)");
   } finally {
     if (socket) {
@@ -251,4 +270,309 @@ const runTest = async () => {
   }
 };
 
-runTest();
+const mockNode = (id: number, overrides: Record<string, unknown> = {}) =>
+  Object.assign(new EventEmitter(), {
+    id,
+    name: undefined,
+    location: undefined,
+    status: NodeStatus.Alive,
+    ready: true,
+    interviewStage: InterviewStage.Complete,
+    lastSeen: undefined,
+    isControllerNode: false,
+    statistics: {
+      commandsTX: 0,
+      commandsRX: 0,
+      commandsDroppedTX: 0,
+      commandsDroppedRX: 0,
+      timeoutResponse: 0,
+    },
+    ...overrides,
+  });
+
+const parseToolResult = (result: unknown) => {
+  const { content, isError } = result as {
+    content: { type: string; text: string }[];
+    isError?: boolean;
+  };
+  assert.equal(isError, undefined);
+  assert.equal(content.length, 1);
+  return JSON.parse(content[0].text);
+};
+
+const connectMcpClient = async (
+  options?: ConstructorParameters<typeof McpClient>[1],
+) => {
+  const client = new McpClient(
+    { name: "integration-test", version: "1.0.0" },
+    options,
+  );
+  await client.connect(
+    new StreamableHTTPClientTransport(
+      new URL(`http://localhost:${MCP_PORT}/mcp`),
+    ),
+  );
+  return client;
+};
+
+const runMcpTest = async () => {
+  const driver = createMockDriver();
+  const mockNodes = driver.controller.nodes as unknown as Map<number, unknown>;
+  for (const node of [
+    mockNode(1, { isControllerNode: true }),
+    mockNode(2, {
+      name: "Kitchen light",
+      location: "Kitchen",
+      lastSeen: new Date("2026-12-09T10:00:00.000Z"),
+      statistics: {
+        commandsTX: 10,
+        commandsRX: 9,
+        commandsDroppedTX: 1,
+        commandsDroppedRX: 0,
+        timeoutResponse: 2,
+        rtt: 31.5,
+        rssi: -70,
+        lwr: {
+          protocolDataRate: ProtocolDataRate.ZWave_100k,
+          repeaters: [3, 9],
+          rssi: -65,
+        },
+        nlwr: {
+          protocolDataRate: ProtocolDataRate.ZWave_40k,
+          repeaters: [],
+          rssi: RssiError.NoSignalDetected,
+        },
+      },
+    }),
+    mockNode(3, { name: "Hallway sensor", status: NodeStatus.Asleep }),
+    // A dead node restored from cache has a complete interview, but is not ready.
+    mockNode(4, { name: "Garage door", status: NodeStatus.Dead, ready: false }),
+    mockNode(5, {
+      status: NodeStatus.Unknown,
+      ready: false,
+      interviewStage: InterviewStage.NodeInfo,
+    }),
+  ]) {
+    mockNodes.set(node.id, node);
+  }
+
+  const server = new ZwavejsServer(driver, { port: MCP_PORT, enableMcp: true });
+  await server.start();
+  const clients: McpClient[] = [];
+  let socket: ws | undefined = undefined;
+
+  try {
+    // The websocket API keeps working next to the MCP server.
+    socket = new ws(`ws://localhost:${MCP_PORT}`);
+    const nextMessage = createNextMessage(socket);
+    await new Promise((resolve) => socket!.once("open", resolve));
+    assert.equal(((await nextMessage()) as { type: string }).type, "version");
+
+    // Other paths are not served.
+    assert.equal(
+      (await fetch(`http://localhost:${MCP_PORT}/other`)).status,
+      404,
+    );
+
+    // The server is stateless, so there is no stream to open with GET.
+    assert.equal((await fetch(`http://localhost:${MCP_PORT}/mcp`)).status, 405);
+
+    // A client of a 2025 protocol revision, which opens with initialize.
+    const client = await connectMcpClient();
+    clients.push(client);
+    assert.deepEqual(client.getServerVersion()?.name, "zwave-js-server");
+
+    const { tools } = await client.listTools();
+    assert.deepEqual(
+      tools.map((tool) => tool.name),
+      ["get_network_status"],
+    );
+    assert.deepEqual(tools[0].annotations, {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    });
+
+    assert.deepEqual(
+      parseToolResult(
+        await client.callTool({ name: "get_network_status", arguments: {} }),
+      ),
+      {
+        driver_ready: true,
+        home_id: "0x00000001",
+        driver_version: libVersion,
+        server_version: serverVersion,
+        controller_status: "ready",
+        node_count: 5,
+        dead_count: 1,
+        asleep_count: 1,
+        incomplete_interview_count: 1,
+        dead_nodes: [{ node_id: 4, name: "Garage door", status: "dead" }],
+        incomplete_interview_nodes: [
+          { node_id: 5, status: "unknown", interview_stage: "node_info" },
+        ],
+      },
+    );
+
+    assert.deepEqual(
+      parseToolResult(
+        await client.callTool({
+          name: "get_network_status",
+          arguments: { node_id: 2 },
+        }),
+      ),
+      {
+        node_id: 2,
+        name: "Kitchen light",
+        location: "Kitchen",
+        status: "alive",
+        interview_complete: true,
+        ready: true,
+        last_seen: "2026-12-09T10:00:00.000Z",
+        is_controller_node: false,
+        statistics: {
+          rssi: -70,
+          rtt: 31.5,
+          commands_dropped_tx: 1,
+          commands_dropped_rx: 0,
+          timeout_response: 2,
+          last_working_route: {
+            rssi: -65,
+            protocol_data_rate: "zwave_100k",
+            repeaters: [{ node_id: 3, name: "Hallway sensor" }, { node_id: 9 }],
+          },
+          next_to_last_working_route: {
+            rssi_error: "no_signal_detected",
+            protocol_data_rate: "zwave_40k",
+            repeaters: [],
+          },
+        },
+      },
+    );
+
+    assert.deepEqual(
+      parseToolResult(
+        await client.callTool({
+          name: "get_network_status",
+          arguments: { node_id: 5 },
+        }),
+      ),
+      {
+        node_id: 5,
+        status: "unknown",
+        interview_complete: false,
+        interview_stage: "node_info",
+        ready: false,
+        is_controller_node: false,
+        statistics: {
+          commands_dropped_tx: 0,
+          commands_dropped_rx: 0,
+          timeout_response: 0,
+        },
+      },
+    );
+
+    assert.deepEqual(
+      parseToolResult(
+        await client.callTool({
+          name: "get_network_status",
+          arguments: { node_id: 4 },
+        }),
+      ),
+      {
+        node_id: 4,
+        name: "Garage door",
+        status: "dead",
+        interview_complete: true,
+        ready: false,
+        is_controller_node: false,
+        statistics: {
+          commands_dropped_tx: 0,
+          commands_dropped_rx: 0,
+          timeout_response: 0,
+        },
+      },
+    );
+
+    const unknownNode = (await client.callTool({
+      name: "get_network_status",
+      arguments: { node_id: 42 },
+    })) as { content: { text: string }[]; isError?: boolean };
+    assert.equal(unknownNode.isError, true);
+    assert.match(unknownNode.content[0].text, /Node 42 not found/);
+
+    // The input schema rejects node IDs that are not positive integers.
+    for (const nodeId of [0, -1, 1.5, "2"]) {
+      const invalid = (await client.callTool({
+        name: "get_network_status",
+        arguments: { node_id: nodeId },
+      })) as { isError?: boolean };
+      assert.equal(invalid.isError, true);
+    }
+
+    // A driver that is not ready gives a normal result that says so.
+    const mockDriver = driver as unknown as { ready: boolean };
+    mockDriver.ready = false;
+    try {
+      assert.deepEqual(
+        parseToolResult(
+          await client.callTool({
+            name: "get_network_status",
+            arguments: { node_id: 2 },
+          }),
+        ),
+        {
+          driver_ready: false,
+          driver_version: libVersion,
+          server_version: serverVersion,
+        },
+      );
+    } finally {
+      mockDriver.ready = true;
+    }
+
+    // Clients of the current protocol revision are served too.
+    const modernClient = await connectMcpClient({
+      versionNegotiation: { mode: "auto" },
+    });
+    clients.push(modernClient);
+    assert.deepEqual(
+      (await modernClient.listTools()).tools.map((tool) => tool.name),
+      ["get_network_status"],
+    );
+
+    console.log("MCP integration tests passed :)");
+  } finally {
+    for (const client of clients) {
+      await client.close();
+    }
+    if (socket) {
+      socket.close();
+    }
+    await server.destroy();
+  }
+};
+
+const runDestroyDuringStartTest = async () => {
+  // A server destroyed while the MCP SDK is loading does not start listening.
+  const server = new ZwavejsServer(createMockDriver(), {
+    port: MCP_PORT,
+    enableMcp: true,
+  });
+  const started = server.start();
+  await server.destroy();
+  await started;
+  const httpServer = (server as unknown as { server?: import("http").Server })
+    .server;
+  assert.equal(httpServer, undefined);
+  console.log("MCP destroy during start test passed :)");
+};
+
+const runAllTests = async () => {
+  await runTest();
+  await runMcpTest();
+  await runDestroyDuringStartTest();
+};
+
+runAllTests();
