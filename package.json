@@ -44,7 +44,7 @@
   "author": "",
   "license": "Apache-2.0",
   "dependencies": {
-    "@homebridge/ciao": "^1.4.0",
+    "@homebridge/ciao": "^1.4.2",
     "@modelcontextprotocol/node": "^2.1.2",
     "@modelcontextprotocol/server": "^2.5.0",
     "minimist": "^1.2.8",
