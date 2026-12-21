@@ -70,7 +70,7 @@
     "lint-staged": "^17.6.3",
     "prettier": "^3.6.2",
     "semver": "^7.8.6",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.46.1",
     "zwave-js": "^15.34.0"
