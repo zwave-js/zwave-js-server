@@ -312,6 +312,11 @@ export type ConfigurationMetadataState =
   | ConfigurationMetadataStateSchema29
   | ConfigurationMetadataStateSchema46;
 
+export type DeviceConfigState = Omit<
+  DeviceConfig,
+  "paramInformation" | "getAssociationConfigForEndpoint" | "getHash"
+>;
+
 export interface NodeStateSchema0 extends EndpointStateSchema0 {
   status: NodeStatus;
   ready: boolean;
@@ -331,7 +336,7 @@ export interface NodeStateSchema0 extends EndpointStateSchema0 {
   roleType?: ZWavePlusRoleType;
   name?: string;
   location?: string;
-  deviceConfig?: DeviceConfig;
+  deviceConfig?: DeviceConfigState;
   label?: string;
   endpointCountIsDynamic?: boolean;
   endpointsHaveIdenticalCapabilities?: boolean;
@@ -641,6 +646,14 @@ export const dumpMetadata = (
   return metadata46;
 };
 
+const dumpDeviceConfig = (deviceConfig: DeviceConfig): DeviceConfigState => {
+  // Omit the parameter definitions because they make up much of the node state.
+  // The metadata of the Configuration CC values already describes the parameters.
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { paramInformation: _, ...rest } = deviceConfig;
+  return rest;
+};
+
 export const dumpNode = (node: ZWaveNode, schemaVersion: number): NodeState => {
   const base: Partial<NodeStateSchema0> = {
     nodeId: node.nodeId,
@@ -659,7 +672,7 @@ export const dumpNode = (node: ZWaveNode, schemaVersion: number): NodeState => {
     zwavePlusVersion: node.zwavePlusVersion,
     name: node.name,
     location: node.location,
-    deviceConfig: node.deviceConfig,
+    deviceConfig: node.deviceConfig && dumpDeviceConfig(node.deviceConfig),
     label: node.label,
     endpointCountIsDynamic: node.endpointCountIsDynamic,
     endpointsHaveIdenticalCapabilities: node.endpointsHaveIdenticalCapabilities,
