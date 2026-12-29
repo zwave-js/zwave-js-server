@@ -416,3 +416,7 @@ Base schema.
 ## Schema 53
 
 - Added the `serialPort` property to the driver state
+
+## Schema 54
+
+- Removed `paramInformation` from the `deviceConfig` in the node state and from the endpoints in that `deviceConfig`. Use the `metadata` of the Configuration CC values in the node state instead. It describes each parameter with its label, description, value range, default value and options. `config_manager.lookup_device` still returns the full device config.

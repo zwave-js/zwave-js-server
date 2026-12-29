@@ -27,7 +27,7 @@ import {
   RebuildRoutesStatus,
   getEnumMemberName,
 } from "zwave-js";
-import { DeviceConfig } from "@zwave-js/config";
+import { DeviceConfig, EndpointConfig } from "@zwave-js/config";
 import {
   type AllowedValue,
   BasicDeviceClass,
@@ -312,6 +312,16 @@ export type ConfigurationMetadataState =
   | ConfigurationMetadataStateSchema29
   | ConfigurationMetadataStateSchema46;
 
+export type DeviceConfigState = Omit<
+  DeviceConfig,
+  | "paramInformation"
+  | "endpoints"
+  | "getAssociationConfigForEndpoint"
+  | "getHash"
+> & {
+  endpoints?: ReadonlyMap<number, Omit<EndpointConfig, "paramInformation">>;
+};
+
 export interface NodeStateSchema0 extends EndpointStateSchema0 {
   status: NodeStatus;
   ready: boolean;
@@ -430,6 +440,11 @@ export interface NodeStateSchema51 extends NodeStateSchema47 {
   endpointGroups?: EndpointGroupState[];
 }
 
+export type NodeStateSchema54 = Modify<
+  NodeStateSchema51,
+  { deviceConfig?: DeviceConfigState }
+>;
+
 export type NodeState =
   | NodeStateSchema0
   | NodeStateSchema1
@@ -445,7 +460,8 @@ export type NodeState =
   | NodeStateSchema35
   | NodeStateSchema42
   | NodeStateSchema47
-  | NodeStateSchema51;
+  | NodeStateSchema51
+  | NodeStateSchema54;
 
 export interface FoundNodeStateSchema19 {
   nodeId: number;
@@ -641,6 +657,26 @@ export const dumpMetadata = (
   return metadata46;
 };
 
+const stripParamInformation = (
+  deviceConfig: DeviceConfig,
+): DeviceConfigState => {
+  // Omit the parameter definitions because they make up much of the node state.
+  // The metadata of the Configuration CC values already describes the parameters.
+  /* eslint-disable @typescript-eslint/no-unused-vars */
+  const { paramInformation: _, endpoints, ...rest } = deviceConfig;
+  if (!endpoints) return rest;
+  return {
+    ...rest,
+    endpoints: new Map(
+      [...endpoints].map(([index, { paramInformation: _, ...endpoint }]) => [
+        index,
+        endpoint,
+      ]),
+    ),
+  };
+  /* eslint-enable @typescript-eslint/no-unused-vars */
+};
+
 export const dumpNode = (node: ZWaveNode, schemaVersion: number): NodeState => {
   const base: Partial<NodeStateSchema0> = {
     nodeId: node.nodeId,
@@ -825,7 +861,16 @@ export const dumpNode = (node: ZWaveNode, schemaVersion: number): NodeState => {
       dumpEndpointGroup,
     );
   }
-  return node51;
+  if (schemaVersion < 54) {
+    return node51;
+  }
+
+  const node54 = node51 as NodeStateSchema54;
+  // Schema 54 drops paramInformation from the device config and its endpoints
+  if (node.deviceConfig) {
+    node54.deviceConfig = stripParamInformation(node.deviceConfig);
+  }
+  return node54;
 };
 
 export const dumpEndpointGroup = (
