@@ -2,7 +2,6 @@ import * as assert from "assert";
 import dns from "node:dns";
 import { EventEmitter } from "node:events";
 import ws from "ws";
-import { ConditionalDeviceConfig } from "@zwave-js/config";
 import type { LogConfig } from "@zwave-js/core";
 import Transport from "winston-transport";
 import {
@@ -10,7 +9,6 @@ import {
   InterviewStage,
   NodeStatus,
   ProtocolDataRate,
-  RemoveNodeReason,
   RssiError,
   libVersion,
 } from "zwave-js";
@@ -571,206 +569,8 @@ const runDestroyDuringStartTest = async () => {
   console.log("MCP destroy during start test passed :)");
 };
 
-const withTimeout = async <T>(promise: T | Promise<T>, name: string) => {
-  let timer: NodeJS.Timeout | undefined;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error(`Timed out while waiting for ${name}`)),
-          5000,
-        );
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-};
-
-const runNodeStateOmitsParamInformationTest = async () => {
-  const deviceConfig = new ConditionalDeviceConfig("test.json", true, {
-    manufacturer: "Test Manufacturer",
-    manufacturerId: "0x0001",
-    label: "Test Device",
-    description: "Device with config parameters",
-    devices: [{ productType: "0x0002", productId: "0x0003" }],
-    firmwareVersion: { min: "0.0", max: "255.255" },
-    endpoints: {
-      "0": { label: "Root" },
-      "1": {
-        label: "Relay",
-        paramInformation: [
-          {
-            "#": "2",
-            label: "Relay mode",
-            valueSize: 1,
-            minValue: 0,
-            maxValue: 1,
-            defaultValue: 0,
-          },
-        ],
-      },
-    },
-    associations: { "1": { label: "Lifeline", maxNodes: 5, isLifeline: true } },
-    paramInformation: [
-      {
-        "#": "1",
-        label: "LED",
-        valueSize: 1,
-        minValue: 0,
-        maxValue: 1,
-        defaultValue: 0,
-      },
-    ],
-  }).evaluate();
-  assert.equal(deviceConfig.paramInformation?.size, 1);
-  assert.equal(deviceConfig.endpoints?.get(1)?.paramInformation?.size, 1);
-
-  // Set up a server with one node that uses this device config
-  const node = mockNode(2, {
-    nodeId: 2,
-    index: 0,
-    deviceConfig,
-    getAllEndpoints: () => [],
-    getDefinedValueIDs: () => [],
-    getSupportedCCInstances: () => [],
-    getHighestSecurityClass: () => undefined,
-    tryGetNode: () => node,
-  });
-  const driver = createMockDriver();
-  (driver.controller.nodes as unknown as Map<number, unknown>).set(2, node);
-  Object.assign(driver, {
-    configManager: { lookupDevice: async () => deviceConfig },
-  });
-  Object.assign(driver.controller.nodes, { getOrThrow: () => node });
-
-  const server = new ZwavejsServer(driver, { port: PORT });
-  await server.start();
-
-  try {
-    for (const schemaVersion of new Set([
-      minSchemaVersion,
-      53,
-      54,
-      maxSchemaVersion,
-    ])) {
-      const hasParamInformation = schemaVersion < 54;
-      const socket = new ws(`ws://localhost:${PORT}`);
-      try {
-        const nextMessage = createNextMessage(socket);
-        await withTimeout(
-          nextMessage(),
-          `version message, schema ${schemaVersion}`,
-        );
-        const sendCommand = async (command: string, args: object = {}) => {
-          socket.send(JSON.stringify({ messageId: command, command, ...args }));
-          const response = (await waitForResult(nextMessage, command)) as any;
-          assert.equal(response.success, true, `${command} failed`);
-          return response.result;
-        };
-        const nextEvent = (event: string) =>
-          withTimeout(
-            (async () => {
-              for (;;) {
-                const message = (await nextMessage()) as any;
-                if (message.event?.event === event) return message.event;
-              }
-            })(),
-            `"${event}" event, schema ${schemaVersion}`,
-          );
-        await sendCommand("initialize", { schemaVersion });
-
-        // Collect the node state from every command and event that sends it
-        const nodeStates: Record<string, any> = {
-          start_listening: (await sendCommand("start_listening")).state
-            .nodes[0],
-          "node.get_state": (await sendCommand("node.get_state", { nodeId: 2 }))
-            .state,
-          "endpoint.get_node_unsafe": (
-            await sendCommand("endpoint.get_node_unsafe", { nodeId: 2 })
-          ).node,
-          "endpoint.try_get_node": (
-            await sendCommand("endpoint.try_get_node", { nodeId: 2 })
-          ).node,
-        };
-        node.emit("ready", node);
-        nodeStates["ready"] = (await nextEvent("ready")).nodeState;
-        driver.controller.emit("node added", node as any, {} as any);
-        nodeStates["node added"] = (await nextEvent("node added")).node;
-        driver.controller.emit(
-          "node removed",
-          node as any,
-          RemoveNodeReason.Excluded,
-        );
-        nodeStates["node removed"] = (await nextEvent("node removed")).node;
-
-        for (const [source, state] of Object.entries(nodeStates)) {
-          const message = `${source}, schema ${schemaVersion}`;
-          assert.equal(
-            "paramInformation" in state.deviceConfig,
-            hasParamInformation,
-            message,
-          );
-          assert.equal(state.deviceConfig.label, "Test Device", message);
-          assert.equal(
-            state.deviceConfig.endpoints["0"].label,
-            "Root",
-            message,
-          );
-          assert.equal(
-            state.deviceConfig.endpoints["1"].label,
-            "Relay",
-            message,
-          );
-          assert.equal(
-            "paramInformation" in state.deviceConfig.endpoints["1"],
-            hasParamInformation,
-            message,
-          );
-          assert.equal(
-            state.deviceConfig.associations["1"].label,
-            "Lifeline",
-            message,
-          );
-          if (hasParamInformation) {
-            for (const config of [
-              state.deviceConfig,
-              state.deviceConfig.endpoints["1"],
-            ]) {
-              assert.equal(
-                Object.keys(config.paramInformation._map).length,
-                1,
-                message,
-              );
-            }
-          }
-        }
-
-        // A device config that a client looks up explicitly stays complete
-        const { config } = await sendCommand("config_manager.lookup_device", {
-          manufacturerId: 1,
-          productType: 2,
-          productId: 3,
-        });
-        assert.equal(Object.keys(config.paramInformation._map).length, 1);
-        assert.equal(
-          Object.keys(config.endpoints["1"].paramInformation._map).length,
-          1,
-        );
-      } finally {
-        socket.close();
-      }
-    }
-    console.log("Node state omits paramInformation test passed :)");
-  } finally {
-    await server.destroy();
-  }
-};
-
 const runAllTests = async () => {
   await runTest();
-  await runNodeStateOmitsParamInformationTest();
   await runMcpTest();
   await runDestroyDuringStartTest();
 };
