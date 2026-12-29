@@ -657,7 +657,9 @@ export const dumpMetadata = (
   return metadata46;
 };
 
-const dumpDeviceConfig = (deviceConfig: DeviceConfig): DeviceConfigState => {
+const stripParamInformation = (
+  deviceConfig: DeviceConfig,
+): DeviceConfigState => {
   // Omit the parameter definitions because they make up much of the node state.
   // The metadata of the Configuration CC values already describes the parameters.
   /* eslint-disable @typescript-eslint/no-unused-vars */
@@ -864,8 +866,9 @@ export const dumpNode = (node: ZWaveNode, schemaVersion: number): NodeState => {
   }
 
   const node54 = node51 as NodeStateSchema54;
+  // Schema 54 drops paramInformation from the device config and its endpoints
   if (node.deviceConfig) {
-    node54.deviceConfig = dumpDeviceConfig(node.deviceConfig);
+    node54.deviceConfig = stripParamInformation(node.deviceConfig);
   }
   return node54;
 };
