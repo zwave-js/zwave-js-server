@@ -649,7 +649,13 @@ const runNodeStateOmitsParamInformationTest = async () => {
   await server.start();
 
   try {
-    for (const schemaVersion of [minSchemaVersion, maxSchemaVersion]) {
+    for (const schemaVersion of new Set([
+      minSchemaVersion,
+      53,
+      54,
+      maxSchemaVersion,
+    ])) {
+      const hasParamInformation = schemaVersion < 54;
       const socket = new ws(`ws://localhost:${PORT}`);
       try {
         const nextMessage = createNextMessage(socket);
@@ -703,7 +709,7 @@ const runNodeStateOmitsParamInformationTest = async () => {
           const message = `${source}, schema ${schemaVersion}`;
           assert.equal(
             "paramInformation" in state.deviceConfig,
-            false,
+            hasParamInformation,
             message,
           );
           assert.equal(state.deviceConfig.label, "Test Device", message);
@@ -719,7 +725,7 @@ const runNodeStateOmitsParamInformationTest = async () => {
           );
           assert.equal(
             "paramInformation" in state.deviceConfig.endpoints["1"],
-            false,
+            hasParamInformation,
             message,
           );
           assert.equal(
@@ -727,6 +733,18 @@ const runNodeStateOmitsParamInformationTest = async () => {
             "Lifeline",
             message,
           );
+          if (hasParamInformation) {
+            for (const config of [
+              state.deviceConfig,
+              state.deviceConfig.endpoints["1"],
+            ]) {
+              assert.equal(
+                Object.keys(config.paramInformation._map).length,
+                1,
+                message,
+              );
+            }
+          }
         }
 
         // A device config that a client looks up explicitly stays complete

@@ -341,7 +341,7 @@ export interface NodeStateSchema0 extends EndpointStateSchema0 {
   roleType?: ZWavePlusRoleType;
   name?: string;
   location?: string;
-  deviceConfig?: DeviceConfigState;
+  deviceConfig?: DeviceConfig;
   label?: string;
   endpointCountIsDynamic?: boolean;
   endpointsHaveIdenticalCapabilities?: boolean;
@@ -440,6 +440,11 @@ export interface NodeStateSchema51 extends NodeStateSchema47 {
   endpointGroups?: EndpointGroupState[];
 }
 
+export type NodeStateSchema54 = Modify<
+  NodeStateSchema51,
+  { deviceConfig?: DeviceConfigState }
+>;
+
 export type NodeState =
   | NodeStateSchema0
   | NodeStateSchema1
@@ -455,7 +460,8 @@ export type NodeState =
   | NodeStateSchema35
   | NodeStateSchema42
   | NodeStateSchema47
-  | NodeStateSchema51;
+  | NodeStateSchema51
+  | NodeStateSchema54;
 
 export interface FoundNodeStateSchema19 {
   nodeId: number;
@@ -687,7 +693,7 @@ export const dumpNode = (node: ZWaveNode, schemaVersion: number): NodeState => {
     zwavePlusVersion: node.zwavePlusVersion,
     name: node.name,
     location: node.location,
-    deviceConfig: node.deviceConfig && dumpDeviceConfig(node.deviceConfig),
+    deviceConfig: node.deviceConfig,
     label: node.label,
     endpointCountIsDynamic: node.endpointCountIsDynamic,
     endpointsHaveIdenticalCapabilities: node.endpointsHaveIdenticalCapabilities,
@@ -853,7 +859,15 @@ export const dumpNode = (node: ZWaveNode, schemaVersion: number): NodeState => {
       dumpEndpointGroup,
     );
   }
-  return node51;
+  if (schemaVersion < 54) {
+    return node51;
+  }
+
+  const node54 = node51 as NodeStateSchema54;
+  if (node.deviceConfig) {
+    node54.deviceConfig = dumpDeviceConfig(node.deviceConfig);
+  }
+  return node54;
 };
 
 export const dumpEndpointGroup = (
