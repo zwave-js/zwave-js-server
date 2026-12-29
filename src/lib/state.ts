@@ -27,7 +27,7 @@ import {
   RebuildRoutesStatus,
   getEnumMemberName,
 } from "zwave-js";
-import { DeviceConfig } from "@zwave-js/config";
+import { DeviceConfig, EndpointConfig } from "@zwave-js/config";
 import {
   type AllowedValue,
   BasicDeviceClass,
@@ -314,8 +314,13 @@ export type ConfigurationMetadataState =
 
 export type DeviceConfigState = Omit<
   DeviceConfig,
-  "paramInformation" | "getAssociationConfigForEndpoint" | "getHash"
->;
+  | "paramInformation"
+  | "endpoints"
+  | "getAssociationConfigForEndpoint"
+  | "getHash"
+> & {
+  endpoints?: ReadonlyMap<number, Omit<EndpointConfig, "paramInformation">>;
+};
 
 export interface NodeStateSchema0 extends EndpointStateSchema0 {
   status: NodeStatus;
@@ -649,9 +654,19 @@ export const dumpMetadata = (
 const dumpDeviceConfig = (deviceConfig: DeviceConfig): DeviceConfigState => {
   // Omit the parameter definitions because they make up much of the node state.
   // The metadata of the Configuration CC values already describes the parameters.
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { paramInformation: _, ...rest } = deviceConfig;
-  return rest;
+  /* eslint-disable @typescript-eslint/no-unused-vars */
+  const { paramInformation: _, endpoints, ...rest } = deviceConfig;
+  if (!endpoints) return rest;
+  return {
+    ...rest,
+    endpoints: new Map(
+      [...endpoints].map(([index, { paramInformation: _, ...endpoint }]) => [
+        index,
+        endpoint,
+      ]),
+    ),
+  };
+  /* eslint-enable @typescript-eslint/no-unused-vars */
 };
 
 export const dumpNode = (node: ZWaveNode, schemaVersion: number): NodeState => {

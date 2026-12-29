@@ -596,7 +596,22 @@ const runNodeStateOmitsParamInformationTest = async () => {
     description: "Device with config parameters",
     devices: [{ productType: "0x0002", productId: "0x0003" }],
     firmwareVersion: { min: "0.0", max: "255.255" },
-    endpoints: { "0": { label: "Root" } },
+    endpoints: {
+      "0": { label: "Root" },
+      "1": {
+        label: "Relay",
+        paramInformation: [
+          {
+            "#": "2",
+            label: "Relay mode",
+            valueSize: 1,
+            minValue: 0,
+            maxValue: 1,
+            defaultValue: 0,
+          },
+        ],
+      },
+    },
     associations: { "1": { label: "Lifeline", maxNodes: 5, isLifeline: true } },
     paramInformation: [
       {
@@ -610,6 +625,7 @@ const runNodeStateOmitsParamInformationTest = async () => {
     ],
   }).evaluate();
   assert.equal(deviceConfig.paramInformation?.size, 1);
+  assert.equal(deviceConfig.endpoints?.get(1)?.paramInformation?.size, 1);
 
   // Set up a server with one node that uses this device config
   const node = mockNode(2, {
@@ -697,6 +713,16 @@ const runNodeStateOmitsParamInformationTest = async () => {
             message,
           );
           assert.equal(
+            state.deviceConfig.endpoints["1"].label,
+            "Relay",
+            message,
+          );
+          assert.equal(
+            "paramInformation" in state.deviceConfig.endpoints["1"],
+            false,
+            message,
+          );
+          assert.equal(
             state.deviceConfig.associations["1"].label,
             "Lifeline",
             message,
@@ -710,6 +736,10 @@ const runNodeStateOmitsParamInformationTest = async () => {
           productId: 3,
         });
         assert.equal(Object.keys(config.paramInformation._map).length, 1);
+        assert.equal(
+          Object.keys(config.endpoints["1"].paramInformation._map).length,
+          1,
+        );
       } finally {
         socket.close();
       }
